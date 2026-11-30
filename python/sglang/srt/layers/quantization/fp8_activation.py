@@ -85,7 +85,6 @@ class DenseSiluAndMulQuant:
         self._per_tensor = None
         # CUDA dynamic per-token FP8 (SM89/90/100/120, any TP, decode & prefill).
         self._cuda_per_token = False
-        self._cuda_per_token_ready: bool | None = None
         if _is_hip:
             self.enabled = self._rocm_candidate(down_proj)
             return
@@ -161,20 +160,14 @@ class DenseSiluAndMulQuant:
         from sglang.srt.batch_invariant_ops import is_batch_invariant_mode_enabled
         from sglang.srt.layers.activation import SiluAndMul
 
-        if self._cuda_per_token_ready is None:
-            weight_scale = getattr(down_proj, "weight_scale", None)
-            self._cuda_per_token_ready = (
-                weight_scale is not None
-                and getattr(down_proj, "input_scale", None) is None
-                and not hasattr(down_proj, "base_layer")
-            )
-
         deterministic = get_exec().deterministic
-        hidden_dim = down_proj.input_size_per_partition
+        hidden_dim = self.down_proj.input_size_per_partition
         if (
-            not self._cuda_per_token_ready
-            or down_proj is not self.down_proj
+            down_proj is not self.down_proj
             or down_proj.quant_method is not self.quant_method
+            or getattr(down_proj, "weight_scale", None) is None
+            or getattr(down_proj, "input_scale", None) is not None
+            or hasattr(down_proj, "base_layer")
             or type(act_fn) is not SiluAndMul
             or (act_fn._forward_method or act_fn._resolve_forward_method())
             != act_fn.forward_cuda

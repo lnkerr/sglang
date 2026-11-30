@@ -46,8 +46,10 @@ SGL_DEVICE void quantize_fp8_vec(
   auto* out_x2 = reinterpret_cast<__nv_fp8x2_storage_t*>(&output_vec[0]);
 #pragma unroll
   for (int j = 0; j < kVecSize; j += 2) {
-    const float2 vals =
-        make_float2(static_cast<float>(act_vec[j]) * scale_inv, static_cast<float>(act_vec[j + 1]) * scale_inv);
+    // Match per_token_quant_fp8's fminf for NaNs. SATFINITE handles the lower bound.
+    const float2 vals = make_float2(
+        math::min(static_cast<float>(act_vec[j]) * scale_inv, math::FP8_E4M3_MAX),
+        math::min(static_cast<float>(act_vec[j + 1]) * scale_inv, math::FP8_E4M3_MAX));
     out_x2[j / 2] = __nv_cvt_float2_to_fp8x2(vals, __NV_SATFINITE, __NV_E4M3);
   }
 #else

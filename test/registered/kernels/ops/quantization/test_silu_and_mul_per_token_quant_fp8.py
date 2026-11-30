@@ -118,6 +118,17 @@ def test_silu_and_mul_per_token_quant_fp8_zero_rows_no_nan(dtype, dispatch):
 
 
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+def test_partial_nan_matches_unfused_quantization(dtype):
+    x = torch.ones((2, 2048), device="cuda", dtype=dtype)
+    x[0, 2] = float("nan")
+    x[1, 1024 + 3] = float("nan")
+    q, scales = _run_fused(x)
+    ref_q, ref_scales = _run_unfused(x)
+    _assert_bitwise_equal(q, ref_q)
+    _assert_bitwise_equal(scales, ref_scales)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
 def test_silu_and_mul_per_token_quant_fp8_cuda_graph_replay(dtype):
     """CUDA Graph capture and replay with varying amplitudes must match unfused."""
     torch.manual_seed(2028)

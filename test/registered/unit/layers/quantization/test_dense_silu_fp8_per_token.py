@@ -164,14 +164,15 @@ class TestDenseSiluAndMulQuantPerTokenCuda(CustomTestCase):
             )
             self.assertIsInstance(out, torch.Tensor)
 
-        # Static input_scale disables fusion lazily
-        mlp_static = self._make_mlp("qwen2_moe")
-        mlp_static.down_proj.input_scale = torch.tensor(
-            1.0, device="cuda", dtype=torch.float32
+        # A previous fused call must not hide a newly installed static scale.
+        self.assertIsInstance(
+            mlp.activation_quant.forward_per_token(gate_up, mlp.act_fn, mlp.down_proj),
+            tuple,
         )
-        out = mlp_static.activation_quant.forward_per_token(
-            gate_up, mlp_static.act_fn, mlp_static.down_proj
+        mlp.down_proj.input_scale = torch.nn.Parameter(
+            torch.tensor(1.0, device="cuda"), requires_grad=False
         )
+        out = mlp.activation_quant.forward_per_token(gate_up, mlp.act_fn, mlp.down_proj)
         self.assertIsInstance(out, torch.Tensor)
 
 
