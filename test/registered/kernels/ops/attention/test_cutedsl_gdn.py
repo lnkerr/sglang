@@ -200,15 +200,26 @@ def test_cutedsl_gdn_strided_pool_and_split_ab(state_dtype: torch.dtype):
     mixed_ba = torch.randn(B, 2 * HV, dtype=torch.bfloat16, device="cuda")
     b, a = mixed_ba.split([HV, HV], dim=-1)
     assert not a.is_contiguous() and not b.is_contiguous()
-    q = torch.randn(1, B, H, K, dtype=torch.bfloat16, device="cuda")
-    k = torch.randn(1, B, H, K, dtype=torch.bfloat16, device="cuda")
+    qk = torch.randn(1 + 2 * B * H * K, dtype=torch.bfloat16, device="cuda")
+    q, k = qk[1:].view(2, 1, B, H, K).unbind(0)
+    assert all(t.is_contiguous() and t.data_ptr() % 16 for t in (q, k))
     v = torch.randn(1, B, HV, V, dtype=torch.bfloat16, device="cuda")
 
     out_cutedsl = cutedsl_gdn.cutedsl_fused_sigmoid_gating_delta_rule_update(
         A_log, dt_bias, q, k, v, a, b, state_cutedsl, indices, cu_seqlens, scale=scale
     )
     out_triton = run_triton_kernel(
-        A_log, dt_bias, q, k, v, a, b, state_triton, indices, scale, cu_seqlens
+        A_log,
+        dt_bias,
+        q.clone(),
+        k.clone(),
+        v,
+        a,
+        b,
+        state_triton,
+        indices,
+        scale,
+        cu_seqlens,
     )
 
     torch.testing.assert_close(raw_backing[:, HV * V * K :], pad_ref, atol=0, rtol=0)

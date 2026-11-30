@@ -370,6 +370,14 @@ def _check_compiled_constants(
         )
 
 
+def _contiguous_qk(tensor: torch.Tensor) -> torch.Tensor:
+    tensor = tensor.contiguous()
+    # A contiguous slice can still start between 16-byte vector boundaries.
+    if tensor.data_ptr() % 16:
+        return tensor.clone()
+    return tensor
+
+
 def cutedsl_fused_sigmoid_gating_delta_rule_update(
     A_log: torch.Tensor,
     dt_bias: torch.Tensor,
@@ -475,8 +483,8 @@ def cutedsl_fused_sigmoid_gating_delta_rule_update(
             f"got A_log.shape={tuple(A_log.shape)}, dt_bias.shape={tuple(dt_bias.shape)}"
         )
 
-    q_flat = q.contiguous().reshape(N, H, K)
-    k_flat = k.contiguous().reshape(N, H, K)
+    q_flat = _contiguous_qk(q).reshape(N, H, K)
+    k_flat = _contiguous_qk(k).reshape(N, H, K)
     v_flat = v.contiguous().reshape(N, HV, V)
     a_flat = a.contiguous().reshape(N, HV)
     b_flat = b.contiguous().reshape(N, HV)
