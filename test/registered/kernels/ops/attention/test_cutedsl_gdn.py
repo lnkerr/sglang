@@ -335,10 +335,20 @@ def test_cutedsl_gdn_indices_dtype(indices_dtype: torch.dtype):
 
 
 @pytest.mark.skipif(not CUTEDSL_AVAILABLE, reason="CuTe DSL not available")
-def test_cutedsl_gdn_rejects_unsupported_state_dtype():
+@pytest.mark.parametrize(
+    ("dtype", "allocated_slots", "pool_heads", "error"),
+    [
+        (torch.float64, 2, 32, "initial_state_source dtypes"),
+        (torch.bfloat16, 2, 16, "initial_state_source shape"),
+        (torch.float16, 1, 32, "compact 16B-aligned"),
+    ],
+)
+def test_cutedsl_gdn_rejects_invalid_state_pool(
+    dtype, allocated_slots, pool_heads, error
+):
     B, H, K, V, HV = 2, 16, 128, 128, 32
     bf16 = dict(dtype=torch.bfloat16, device="cuda")
-    with pytest.raises(ValueError, match="initial_state_source dtypes"):
+    with pytest.raises(ValueError, match=error):
         cutedsl_gdn.cutedsl_fused_sigmoid_gating_delta_rule_update(
             A_log=torch.zeros(HV, dtype=torch.float32, device="cuda"),
             dt_bias=torch.zeros(HV, **bf16),
@@ -348,8 +358,8 @@ def test_cutedsl_gdn_rejects_unsupported_state_dtype():
             a=torch.zeros(B, 1, HV, **bf16),
             b=torch.zeros(B, 1, HV, **bf16),
             initial_state_source=torch.zeros(
-                B, HV, V, K, dtype=torch.float64, device="cuda"
-            ),
+                allocated_slots, pool_heads, V, K, dtype=dtype, device="cuda"
+            ).expand(B, -1, -1, -1),
             initial_state_indices=torch.arange(B, dtype=torch.int32, device="cuda"),
         )
 

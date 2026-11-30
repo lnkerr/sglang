@@ -408,15 +408,15 @@ def cutedsl_fused_sigmoid_gating_delta_rule_update(
         softplus_threshold=softplus_threshold,
     )
 
-    if K != TILE_K or V % TILE_V != 0 or HV % H != 0:
+    if K != TILE_K or V == 0 or V % TILE_V != 0 or H == 0 or HV == 0 or HV % H != 0:
         raise ValueError(
-            f"CuTe DSL GDN decode requires K={TILE_K}, V % {TILE_V} == 0, "
+            f"CuTe DSL GDN decode requires positive H, HV and V, K={TILE_K}, V % {TILE_V} == 0, "
             f"and HV % H == 0; got H={H}, HV={HV}, K={K}, V={V}"
         )
 
-    if B_q * T_q != N:
+    if (B_q, T_q) not in ((N, 1), (1, N)):
         raise ValueError(
-            f"CuTe DSL GDN decode expects one token per sequence (B_q * T_q == N); "
+            f"CuTe DSL GDN decode expects one token per sequence in [N, 1] or [1, N] layout; "
             f"got q.shape={tuple(q.shape)}, N={N}"
         )
 
@@ -446,6 +446,11 @@ def cutedsl_fused_sigmoid_gating_delta_rule_update(
         pool_size = initial_state_source.numel() // slot_elems
         h0_source = initial_state_source.view(pool_size, HV, V, K)
     elif initial_state_source.dim() == 4:
+        if initial_state_source.shape[1:] != (HV, V, K):
+            raise ValueError(
+                f"Expected initial_state_source shape [pool_size, {HV}, {V}, {K}]; "
+                f"got {tuple(initial_state_source.shape)}"
+            )
         h0_source = initial_state_source
     else:
         raise ValueError(
@@ -454,6 +459,7 @@ def cutedsl_fused_sigmoid_gating_delta_rule_update(
 
     if (
         h0_source.stride()[1:] != (V * K, K, 1)
+        or (h0_source.size(0) > 1 and h0_source.stride(0) < slot_elems)
         or (h0_source.stride(0) * h0_source.element_size() % 16 != 0)
         or (h0_source.data_ptr() % 16 != 0)
     ):
