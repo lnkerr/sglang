@@ -155,6 +155,7 @@ def fused_sigmoid_mul(
         num_tokens, num_heads, head_dim = gate.shape
         hidden_dim = num_heads * head_dim
         assert attn_output.shape == (num_tokens, hidden_dim)
+        assert gate.stride(2) == 1, "a 3D gate must have inner stride 1"
         gate_stride_row = gate.stride(0)
         gate_stride_head = gate.stride(1)
     else:

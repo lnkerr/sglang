@@ -232,5 +232,13 @@ def test_qwen35_block_fp8_output_quant_cuda_graph():
     assert torch.equal(attn_s, exp_attn_s)
 
 
+def test_fused_sigmoid_mul_3d_gate_rejects_non_unit_inner_stride():
+    attn_out = torch.randn(4, 512, device="cuda", dtype=torch.bfloat16)
+    gate = torch.randn(4, 2, 512, device="cuda", dtype=torch.bfloat16)[:, :, ::2]
+    assert gate.shape == (4, 2, 256) and gate.stride(2) == 2
+    with pytest.raises(AssertionError, match="inner stride 1"):
+        fused_sigmoid_mul(attn_out, gate, block_fp8_quant=True)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v", "-s"]))
