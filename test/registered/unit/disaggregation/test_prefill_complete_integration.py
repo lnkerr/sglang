@@ -19,7 +19,9 @@ from sglang.srt.disaggregation.common.conn import (
     KVTransferError,
     PrefillServerInfo,
 )
+from sglang.srt.disaggregation.common.header import TransportId, WireCodec
 from sglang.srt.disaggregation.common.messages import AbortNotification, WireTransfer
+from sglang.srt.disaggregation.common.negotiation import LEGACY_WIRE, WireVersion
 from sglang.srt.disaggregation.common.utils import TransferKVChunk
 from sglang.srt.disaggregation.decode import DecodePreallocQueue, DecodeRequest
 from sglang.srt.disaggregation.fake.conn import FakeKVSender
@@ -1750,16 +1752,26 @@ class TestAllocationIntegration(CustomTestCase):
         self.assertEqual(mgr.request_status[1], KVPoll.Bootstrapping)
 
     def test_split_accept_reject_isolates_metadata_and_acks_rejected_receiver(self):
+        hv1 = WireVersion(header_ver=1, transport_ver=1)
         for backend in (MooncakeKVManager, NixlKVManager):
-            with self.subTest(backend=backend.__name__):
-                self._check_split_registration(backend)
+            for wire_version in (LEGACY_WIRE, hv1):
+                with self.subTest(backend=backend.__name__, wire=wire_version):
+                    self._check_split_registration(backend, wire_version)
 
-    def _check_split_registration(self, backend):
+    def _check_split_registration(self, backend, wire_version):
         room = 42
         a, b = ("decode-a", 10), ("decode-b", 20)
+        transport = (
+            TransportId.MOONCAKE if backend is MooncakeKVManager else TransportId.NIXL
+        )
         rank0 = self.manager("prefill", 100, backend)
         rank1 = self.manager("prefill", 101, backend)
         for rank, mgr in enumerate((rank0, rank1)):
+            mgr.wire_codec = WireCodec(
+                transport=transport,
+                versions=backend.supported_versions,
+                bodies=backend.wire_bodies,
+            )
             mgr._prefill_unique_rank.return_value = rank
             mgr.enable_deferred_decode_kv_release = True
             mgr.update_status(room, KVPoll.Bootstrapping)
@@ -1791,35 +1803,54 @@ class TestAllocationIntegration(CustomTestCase):
         rank1._on_transfer_info_ready.assert_called_once_with(room)
 
         decode_b = self.manager(*b)
+        decode_b.wire_codec = WireCodec(
+            transport=transport,
+            versions=backend.supported_versions,
+            bodies=backend.wire_bodies,
+        )
         decode_b.enable_deferred_decode_kv_release = True
         decode_b._deferred_abort_generation = 0
         decode_b._deferred_abort_ack_tracker = {}
         generation = decode_b.register_deferred_abort_room(room)
-        abort = legacy.encode(
+        abort = decode_b.encode_shared(
             AbortNotification(
                 room=room, decode_ip=b[0], decode_port=b[1], generation=generation
-            )
+            ),
+            version=wire_version,
         )
 
         # Rank 1 must drain outstanding writes before ACKing B, without failing A.
+        def deliver_abort(mgr, frames):
+            self.assertFalse(mgr._handle_bootstrap_message(frames))
+            body = mgr._parse_prefill_inbound(frames)
+            self.assertIsInstance(body, AbortNotification)
+            mgr._on_prefill_inbound(body)
+
         rank1._add_staging_outstanding(room, 1)
-        self.assertFalse(rank1._handle_bootstrap_message(abort))
-        self.assertTrue(rank1._handle_abort_notification(abort))
+        deliver_abort(rank1, abort)
         self.assertFalse(self.wire)
         self.assertEqual(rank1.request_status[room], KVPoll.Bootstrapping)
         self.assertEqual(rank1.deferred_bootstrap.complete(room, owner_a), ([a], False))
 
-        self.assertTrue(rank0._handle_abort_notification(abort))
+        def parse_ack(frames):
+            if wire_version == LEGACY_WIRE:
+                return legacy.parse_abort_ack(frames)
+            inbound = decode_b.decode_versioned(frames)
+            self.assertIsNotNone(inbound)
+            self.assertEqual(inbound.version, wire_version)
+            return inbound.body
+
+        deliver_abort(rank0, abort)
         self.assertEqual(rank0.request_status[room], KVPoll.Failed)
         _, ack = self.wire.popleft()
-        decode_b.on_abort_ack(legacy.parse_abort_ack(ack))
+        decode_b.on_abort_ack(parse_ack(ack))
         self.assertFalse(decode_b.is_abort_release_safe(room, required_acks=2))
 
         rank1._add_staging_outstanding(room, -1, if_counted=True)
         rank1._maybe_ack_drained_abort(room)
         endpoint, ack = self.wire.popleft()
         self.assertEqual(endpoint, "tcp://decode-b:20")
-        decode_b.on_abort_ack(legacy.parse_abort_ack(ack))
+        decode_b.on_abort_ack(parse_ack(ack))
         self.assertTrue(decode_b.is_abort_release_safe(room, required_acks=2))
         self.assertFalse(self.wire)
 
