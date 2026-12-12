@@ -232,6 +232,7 @@ def test_qwen35_block_fp8_output_quant_cuda_graph():
     assert torch.equal(attn_s, exp_attn_s)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_fused_sigmoid_mul_3d_gate_rejects_non_unit_inner_stride():
     attn_out = torch.randn(4, 512, device="cuda", dtype=torch.bfloat16)
     gate = torch.randn(4, 2, 512, device="cuda", dtype=torch.bfloat16)[:, :, ::2]
